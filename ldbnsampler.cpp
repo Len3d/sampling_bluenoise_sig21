@@ -34,13 +34,13 @@ public:
         m_dimension = 0;
     }
 
-    Float next1D() override { return sample(m_scrambleIndex.y, m_scrambleIndex.x, m_sampleIndex, m_dimension++); }
+    Float next1D() override { return sample_sobol_bluenoise(m_scrambleIndex.y, m_scrambleIndex.x, m_sampleIndex, m_dimension++); }
 
     Point2 next2D() override {
         Point2 p;
 
-        p.x = sample(m_scrambleIndex.y, m_scrambleIndex.x, m_sampleIndex, m_dimension++);
-        p.y = sample(m_scrambleIndex.y, m_scrambleIndex.x, m_sampleIndex, m_dimension++);
+        p.x = sample_sobol_bluenoise(m_scrambleIndex.y, m_scrambleIndex.x, m_sampleIndex, m_dimension++);
+        p.y = sample_sobol_bluenoise(m_scrambleIndex.y, m_scrambleIndex.x, m_sampleIndex, m_dimension++);
 
         return p;
     }

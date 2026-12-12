@@ -1,0 +1,78 @@
+#version 430 core
+
+// Actual values set at compile time
+#define MASK_SIZE 1337
+#define PIXEL_COUNT (MASK_SIZE * MASK_SIZE)
+
+layout(local_size_x = 32, local_size_y = 1) in;
+
+// Ranking-key optimization resources (dedicated bindings 3-5; scramble uses 0-1,
+// the atomic counter is shared at binding 2).
+layout(std430, binding=3) buffer SwapData {
+    uvec2 permutations[];   // random pixel-index pairs (reused from scramble)
+};
+layout(std430, binding=4) buffer EnergyData {
+    vec2 energies[];        // (energy of first half, energy of last half) per pixel
+};
+layout(std430, binding=5) buffer BitsData {
+    uint bits[];            // current per-pixel ranking bit (0 or 1)
+};
+
+layout(binding=2) uniform atomic_uint swapCounter;
+
+uniform ivec2 permutationScramble;
+uniform float temperature;
+
+ivec2 to2DIndex(uint index) {
+    return ivec2(int(index % MASK_SIZE), int(index / MASK_SIZE));
+}
+
+// Deterministic per-work-item uniform random value in [0,1] (seed varies with the
+// scrambled pair each dispatch, so it behaves as a fresh random draw).
+float rand01(uint index) {
+    uint h = index * 747796405u + 2891336453u;
+    h = (h ^ (h >> 13)) * 1103515245u;
+    h = h ^ (h >> 16);
+    return float(h & 0x00FFFFFFu) / float(0x01000000u);
+}
+
+// Temperature-cooled simulated annealing (Metropolis) for the ranking bits at
+// one halving level. The per-pixel energies of using the first or the last half
+// (eFirst, eLast) are recomputed on the CPU each annealing step from the current
+// bit assignment (like the scramble distance matrix is CPU-precomputed), and the
+// GPU accepts a bit exchange if it increases the blue-noise energy Er, otherwise
+// with probability exp(delta/T). The temperature cools as acceptance drops.
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+
+    ivec2 posA = to2DIndex(permutations[index].x) ^ permutationScramble;
+    ivec2 posB = to2DIndex(permutations[index].y) ^ permutationScramble;
+    uint idA = uint(posA.y * MASK_SIZE + posA.x);
+    uint idB = uint(posB.y * MASK_SIZE + posB.x);
+
+    // Skip degenerate moves: a self-swap, or a swap between two pixels that
+    // already share the same bit (a no-op whose Metropolis probability would be
+    // exp(0/T)=1 and inflate the accepted-swap count used for cooling).
+    if(idA == idB) return;
+    uint bA = bits[idA];
+    uint bB = bits[idB];
+    if(bA == bB) return;
+
+    vec2 eA = energies[idA];
+    vec2 eB = energies[idB];
+
+    float oldEr = (bA == 0u ? eA.x : eA.y) + (bB == 0u ? eB.x : eB.y);
+    float newEr = (bB == 0u ? eA.x : eA.y) + (bA == 0u ? eB.x : eB.y);
+    float delta = newEr - oldEr;
+
+    // Metropolis: accept an improving swap, otherwise with probability exp(delta/T).
+    bool accept = delta > 0.0;
+    if(!accept && temperature > 0.0)
+        accept = rand01(index) < exp(delta / temperature);
+
+    if(accept) {
+        atomicCounterIncrement(swapCounter);
+        bits[idA] = bB;
+        bits[idB] = bA;
+    }
+}

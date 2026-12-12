@@ -2,12 +2,13 @@
 
 #include <utils.hpp>
 
+#include <array>
 #include <random>
 #include <utility>
 
 
 // Constants definition
-constexpr int D = 2 * 1; // Must be a multiple of 2
+constexpr int D = 2 * 8; // Must be a multiple of 2
 
 constexpr int MaskSize = 128; // Must be a power of two
 constexpr int PixelCount = MaskSize * MaskSize;
@@ -50,6 +51,19 @@ public:
     /// \param filename The name of the file to export the mask in.
     void exportMaskAsTile(const char *filename) const;
 
+    /// \brief Optimize the per-pixel ranking keys (sample-index XOR keys) on the
+    /// GPU, following the ranking-key algorithm of Heitz et al. 2019.
+    /// It optimizes each power-of-two sample count from N down to 1 by
+    /// iteratively halving the sample set; at each level a compute shader runs a
+    /// swap-based (simulated-annealing style) local search over a per-pixel bit
+    /// that selects either the first or the last half, maximizing the
+    /// screen-space blue-noise energy of the two half error vectors (Eq. 3).
+    /// \param swapThreshold Number of accepted swaps below which a level is
+    /// considered converged (same semantics as the scramble-key threshold).
+    /// Must be called after all dimension-pair scramble-key optimizations have
+    /// completed (i.e. right before export).
+    void optimizeRankingKeys();
+
 private:
     int m_dimension = 0;
 
@@ -71,9 +85,26 @@ private:
 
     GLuint m_atomicCounter;
 
+    // Ranking-key optimization (GPU) resources. The per-pixel neighbor energies
+    // are recomputed on the CPU (like the scramble distance matrix) and the GPU
+    // swap shader only reads them to make cheap bit-exchange decisions.
+    GLuint m_rankingProgram;
+    GLuint m_rankEnergiesSSBO;
+    GLuint m_rankBitsSSBO;
+
     std::vector<GLuint> m_scrambles;
 
     int m_spp;
+
+    /// Per-pixel ranking keys (sample-index XOR), one integer per pixel, with
+    /// log2(m_spp) meaningful bits (Heitz et al. 2019 ranking keys).
+    std::vector<uint32_t> m_rankingKeys;
+
+    /// In-memory Owen-scrambled Sobol sequence (sobol_burley, seed = 0), 4096
+    /// samples x 1024 dimensions, generated at construction from the embedded
+    /// direction numbers.  Replaces the external sobol_4096spp_256d.h table.
+    /// Indexed as m_sobolSeq[sample][dimension].
+    std::vector<std::array<uint32_t, 1024>> m_sobolSeq;
 
     SamplerType m_type;
 
@@ -94,6 +125,14 @@ private:
 
     /// \brief Generate the atomic coutner used to track the number of swaps in a single dispatch;
     void generateAtomicCounter();
+
+    /// \brief Build the ranking-key swap shader and the SSBOs it uses.
+    void setupRankingResources();
+
+    /// \brief Precompute the in-memory Owen-scrambled Sobol sequence (seed = 0)
+    /// into m_sobolSeq, replicating gen_sobol_table.cpp (sobol_burley, 4096 x 1024).
+    /// \note Only meaningful for SamplerType::OWEN.
+    void buildSobolSequence();
 
     /// \brief Build the estimates matrix via calls to computeEstimatesMatrix and send it to the GPU.
     void setupTextures();

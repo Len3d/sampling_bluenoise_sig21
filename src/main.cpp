@@ -119,6 +119,10 @@ int main(int argc, const char **argv) {
 
     LOG << "Exporting the mask and cleaning up before exiting." << std::endl;
 
+    // Optimize the per-pixel ranking keys (sample-index XOR) on the GPU, now
+    // that all dimension-pair scramble keys are finalized (Heitz et al. 2019).
+    optimizer.optimizeRankingKeys();
+
     // Save the last mask
     optimizer.exportMaskAsHeader(PROJECT_ROOT "mask.h");
     optimizer.exportMaskAsTile(output.c_str());
@@ -137,7 +141,7 @@ bool handleArgs(int argc, const char **argv, int &spp, int &threshold, std::stri
     if(argc == 1) {
         spp = 16;
         threshold = 15;
-        stype = "RANK1";
+        stype = "OWEN";
         output = PROJECT_ROOT + std::string("tile.samples");
     } else if(argc == 5) {
         spp = std::atoi(argv[1]);
