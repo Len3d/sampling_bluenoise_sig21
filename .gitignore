@@ -4,3 +4,8 @@
 *.json
 mask.ppm
 mask.h
+*.samples
+*.log
+*.exe
+*.obj
+*.bak
